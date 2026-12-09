@@ -359,6 +359,27 @@
     tr.arrastando .drag-handle { cursor:grabbing; opacity:1; }
     body.arrastando-ativo { cursor:grabbing; user-select:none; -webkit-user-select:none; }
     .dica-ordem { margin:0 0 8px; font-size:.78rem; color:#94a3b8; }
+    .barra-sel { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 10px; padding:8px 12px; border-radius:10px; background:#f1f5f9; font-size:.85rem; font-weight:600; }
+    .barra-sel.ativa { background:#fff1e0; color:#c2570a; }
+    .barra-sel button { border:none; background:#fff; color:#334155; padding:6px 10px; border-radius:8px; font-weight:700; font-size:.78rem; cursor:pointer; margin-left:6px; box-shadow:0 1px 2px rgba(0,0,0,.12); }
+    .sel-box { width:18px; height:18px; margin:0 8px 0 0; vertical-align:middle; accent-color:#ff7a00; cursor:pointer; }
+    .drag-handle { -webkit-touch-callout:none; }
+    tbody td { transition: opacity .2s ease, background .15s ease; }
+    tr.selecionada td { background:#fff7ed; }
+    tr.fantasma td { opacity:.3; background:#fff1e0 !important; }
+    .cartao-arraste { position:fixed; left:0; top:0; z-index:9999; pointer-events:none; will-change:transform; }
+    .ca-in { position:relative; background:#fff; border:1px solid #fdba74; border-radius:12px; padding:8px 12px; font-size:.9rem; box-shadow:0 2px 6px rgba(0,0,0,.12); transform:scale(1); transition:transform .2s cubic-bezier(.2,.8,.2,1), box-shadow .2s ease; }
+    .ca-in.lift { transform:scale(1.04) rotate(1.2deg); box-shadow:0 18px 36px rgba(0,0,0,.30); }
+    .ca-linha { display:flex; gap:8px; align-items:center; padding:3px 0; }
+    .ca-desc { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ca-mais { font-size:.75rem; color:#94a3b8; padding-top:2px; }
+    .ca-contador { position:absolute; top:-10px; right:-10px; min-width:26px; height:26px; padding:0 6px; border-radius:999px; background:#ff7a00; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:.82rem; box-shadow:0 3px 8px rgba(0,0,0,.35); }
+    html[data-tema=escuro] .barra-sel { background:rgba(255,255,255,.06); }
+    html[data-tema=escuro] .barra-sel.ativa { background:rgba(255,122,0,.18); color:#ffb067; }
+    html[data-tema=escuro] .barra-sel button { background:rgba(255,255,255,.1); color:#e5e7eb; }
+    html[data-tema=escuro] tr.selecionada td { background:rgba(255,122,0,.12); }
+    html[data-tema=escuro] tr.fantasma td { background:rgba(255,122,0,.15) !important; }
+    html[data-tema=escuro] .ca-in { background:#1e293b; color:#e5e7eb; border-color:#9a5a1a; }
     html[data-tema=escuro] tr.arrastando td { background:rgba(255,122,0,.18) !important; }
 
     .badge { padding: 4px 9px; border-radius: 999px; font-size: 0.68rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -659,7 +680,11 @@
           <button class="btn-filtro" id="btnFiltroTodos" onclick="mudarModoFiltro('todos')">Todos</button>
         </div>
       </div>
-      <p class="dica-ordem">☰ Segure e arraste para mudar a posição do lançamento dentro do mesmo dia.</p>
+      <p class="dica-ordem">☰ Segure e arraste para mudar a posição (dentro do mesmo dia). Marque ☑ vários para arrastar juntos.</p>
+      <div class="barra-sel" id="barraSel">
+        <span id="barraSelTxt">Nenhum selecionado</span>
+        <span><button type="button" onclick="moverSelecionados('topo')">⤒ Topo</button><button type="button" onclick="moverSelecionados('fim')">⤓ Fim</button><button type="button" onclick="selecionarTodosVisiveis()">Selecionar todos</button><button type="button" onclick="limparSelecao()">Limpar</button></span>
+      </div>
       <div class="table-scroll">
         <table>
           <thead>
@@ -1495,6 +1520,7 @@ nuvIniciar();
     });
   }
   let arrastando = false, pendenteRender = false;
+  const selecionados = new Set();
 
   function formatarMoeda(valor) {
     return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -1658,8 +1684,9 @@ nuvIniciar();
 
         tr.dataset.id = item.id;
         tr.dataset.data = item.data;
+        if (selecionados.has(item.id)) tr.classList.add('selecionada');
         tr.innerHTML = `
-          <td><span class="drag-handle" title="Arraste para mudar a posição">☰</span>${dataFormatada}</td>
+          <td><input type="checkbox" class="sel-box" ${selecionados.has(item.id) ? 'checked' : ''} aria-label="Selecionar"><span class="drag-handle" title="Arraste para mudar a posição">☰</span>${dataFormatada}</td>
           <td><span class="badge ${badgeClass}">${tipoTexto}</span></td>
           <td>${esc(item.descricao)}</td>
           <td>${esc(item.metodo)}</td>
@@ -1677,68 +1704,157 @@ nuvIniciar();
     document.getElementById('saldoDinheiro').innerText = formatarMoeda(dinheiro);
     document.getElementById('totalEntrada').innerText = formatarMoeda(totalEntrada);
     document.getElementById('totalSaida').innerText = formatarMoeda(totalSaida);
+    [...selecionados].forEach(id => { if (!lancamentos.some(l => l.id === id)) selecionados.delete(id); });
+    atualizarBarraSel();
   }
 
-  // ================= ARRASTAR PARA REORDENAR =================
+  // ================= SELEÇÃO + ARRASTAR PARA REORDENAR =================
+  function atualizarBarraSel() {
+    const n = selecionados.size;
+    const barra = document.getElementById('barraSel');
+    barra.classList.toggle('ativa', n > 0);
+    document.getElementById('barraSelTxt').innerText =
+      n === 0 ? 'Nenhum selecionado' : (n === 1 ? '1 selecionado' : n + ' selecionados') + ' · arraste pelo ☰';
+  }
+  function limparSelecao() {
+    selecionados.clear();
+    tabelaCorpo.querySelectorAll('tr.selecionada').forEach(r => {
+      r.classList.remove('selecionada');
+      const c = r.querySelector('.sel-box'); if (c) c.checked = false;
+    });
+    atualizarBarraSel();
+  }
+  function selecionarTodosVisiveis() {
+    tabelaCorpo.querySelectorAll('tr[data-id]').forEach(r => {
+      selecionados.add(r.dataset.id);
+      r.classList.add('selecionada');
+      const c = r.querySelector('.sel-box'); if (c) c.checked = true;
+    });
+    atualizarBarraSel();
+  }
+  tabelaCorpo.addEventListener('change', (e) => {
+    const c = e.target.closest('.sel-box');
+    if (!c) return;
+    const tr = c.closest('tr');
+    if (c.checked) selecionados.add(tr.dataset.id); else selecionados.delete(tr.dataset.id);
+    tr.classList.toggle('selecionada', c.checked);
+    atualizarBarraSel();
+  });
+
   tabelaCorpo.addEventListener('pointerdown', (e) => {
     const handle = e.target.closest('.drag-handle');
     if (!handle || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const tr = handle.closest('tr');
     if (!tr) return;
     e.preventDefault();
-    iniciarArraste(tr, handle, e.pointerId);
+    iniciarArraste(tr, handle, e);
   });
 
-  function iniciarArraste(tr, handle, pointerId) {
-    arrastando = true;
-    tr.classList.add('arrastando');
-    document.body.classList.add('arrastando-ativo');
-    try { handle.setPointerCapture(pointerId); } catch (err) {}
-    const dia = tr.dataset.data;
-    let ultimoY = null, rolagem = null;
+  // Leva os marcados para o topo ou para o fim do dia de uma vez
+  function moverSelecionados(pos) {
+    if (!selecionados.size) { alert('Marque primeiro os lançamentos que quer mover (caixinha ☑).'); return; }
+    const datas = [...new Set(lancamentos.filter(l => selecionados.has(l.id)).map(l => l.data))];
+    const upd = {};
+    datas.forEach(d => {
+      const dia = lancamentos.filter(l => l.data === d);
+      const sel = dia.filter(l => selecionados.has(l.id));
+      const resto = dia.filter(l => !selecionados.has(l.id));
+      (pos === 'topo' ? sel.concat(resto) : resto.concat(sel)).forEach((l, i) => {
+        if (l.ordem !== i) { upd[l.id + '/ordem'] = i; l.ordem = i; }
+      });
+    });
+    ordenarLancamentos();
+    atualizarTela();
+    if (Object.keys(upd).length) vistoriasRef.update(upd).catch(() => alert('Não foi possível salvar a nova ordem. Verifique a conexão.'));
+  }
 
-    function linhasDoDia() {
-      return [...tabelaCorpo.querySelectorAll('tr[data-id]')].filter(r => r !== tr && r.dataset.data === dia);
-    }
+  tabelaCorpo.addEventListener('contextmenu', (e) => { if (e.target.closest('.drag-handle')) e.preventDefault(); });
+
+  function iniciarArraste(trPega, handle, ev) {
+    const dia = trPega.dataset.data;
+    const doDia = () => [...tabelaCorpo.querySelectorAll('tr[data-id]')].filter(r => r.dataset.data === dia);
+    const todas = doDia();
+    // Se o item pego está marcado, leva junto todos os marcados do mesmo dia; senão, só ele.
+    const grupo = selecionados.has(trPega.dataset.id) ? todas.filter(r => selecionados.has(r.dataset.id)) : [trPega];
+    const outros = todas.filter(r => !grupo.includes(r));
+
+    // Medidas da lista parada (a lista NÃO é mexida durante o arrasto; as linhas só deslizam)
+    const topoLayout = r => r.offsetTop - tabelaCorpo.offsetTop;
+    const topos = todas.map(topoLayout);
+    const alt = new Map(todas.map((r, i) => [r, i + 1 < todas.length ? topos[i + 1] - topos[i] : r.offsetHeight]));
+    const origTop = new Map(todas.map((r, i) => [r, topos[i]]));
+    const base = topos[0];
+    let acc = base;
+    const meios = outros.map(r => { const m = acc + alt.get(r) / 2; acc += alt.get(r); return m; });
+    const somaAte = k => outros.slice(0, k).reduce((t, r) => t + alt.get(r), 0);
+
+    arrastando = true;
+    grupo.forEach(r => r.classList.add('fantasma'));
+    document.body.classList.add('arrastando-ativo');
+    try { handle.setPointerCapture(ev.pointerId); } catch (err) {}
+
+    // Cartão que "levanta" e segue o dedo/mouse
+    const rect = trPega.getBoundingClientRect();
+    const larg = Math.min(rect.width, window.innerWidth - 16);
+    const card = document.createElement('div');
+    card.className = 'cartao-arraste';
+    card.style.width = larg + 'px';
+    const linhas = grupo.slice(0, 3).map(r =>
+      `<div class="ca-linha">${r.querySelector('.badge').outerHTML}<span class="ca-desc">${r.children[2].innerHTML}</span><b class="${r.children[4].className}">${r.children[4].innerHTML}</b></div>`).join('');
+    card.innerHTML = `<div class="ca-in">${linhas}${grupo.length > 3 ? `<div class="ca-mais">+ ${grupo.length - 3} lançamentos</div>` : ''}${grupo.length > 1 ? `<span class="ca-contador">${grupo.length}</span>` : ''}</div>`;
+    document.body.appendChild(card);
+    const interno = card.firstChild;
+    const offX = Math.max(0, Math.min(ev.clientX - rect.left, larg - 20));
+    const mover = (x, y) => { card.style.transform = `translate3d(${x - offX}px, ${y - 22}px, 0)`; };
+    mover(ev.clientX, ev.clientY);
+    requestAnimationFrame(() => requestAnimationFrame(() => interno.classList.add('lift')));
+
+    let kAtual = null, ultimoY = ev.clientY;
+
     function posicionar(y) {
-      const outros = linhasDoDia();
       if (!outros.length) return;
-      let alvo = null;
-      for (const r of outros) {
-        const box = r.getBoundingClientRect();
-        if (y < box.top + box.height / 2) { alvo = r; break; }
-      }
-      if (alvo) { if (tr.nextElementSibling !== alvo) alvo.before(tr); }
-      else { const ultimo = outros[outros.length - 1]; if (ultimo.nextElementSibling !== tr) ultimo.after(tr); }
+      const yRel = y - tabelaCorpo.getBoundingClientRect().top;
+      let k = 0;
+      while (k < outros.length && meios[k] < yRel) k++;
+      if (k === kAtual) return;
+      kAtual = k;
+      // nova ordem simulada: os outros, com o grupo encaixado na posição k
+      const nova = outros.slice(0, k).concat(grupo, outros.slice(k));
+      let y0 = base;
+      nova.forEach(r => {
+        const dy = y0 - origTop.get(r);
+        r.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1)';
+        r.style.transform = dy ? `translateY(${dy}px)` : '';
+        y0 += alt.get(r);
+      });
     }
-    function mover(ev) {
-      ultimoY = ev.clientY;
+
+    function aoMover(e) {
+      ultimoY = e.clientY;
+      mover(e.clientX, e.clientY);
       posicionar(ultimoY);
-      if (!rolagem) {
-        rolagem = setInterval(() => {
-          if (ultimoY === null) return;
-          const h = window.innerHeight;
-          if (ultimoY < 70) window.scrollBy(0, -12);
-          else if (ultimoY > h - 70) window.scrollBy(0, 12);
-          posicionar(ultimoY);
-        }, 30);
-      }
     }
+
+    // rolagem automática perto das bordas da tela (mais rápida quanto mais perto da borda)
+    const rolagem = setInterval(() => {
+      const h = window.innerHeight, zona = 110;
+      let v = 0;
+      if (ultimoY < zona) v = -Math.ceil((zona - ultimoY) / 5);
+      else if (ultimoY > h - zona) v = Math.ceil((ultimoY - (h - zona)) / 5);
+      if (!v) return;
+      window.scrollBy(0, Math.max(-28, Math.min(28, v)));
+      posicionar(ultimoY);
+    }, 16);
+
     function terminar() {
-      handle.removeEventListener('pointermove', mover);
+      handle.removeEventListener('pointermove', aoMover);
       handle.removeEventListener('pointerup', terminar);
       handle.removeEventListener('pointercancel', terminar);
-      if (rolagem) clearInterval(rolagem);
-      tr.classList.remove('arrastando');
-      document.body.classList.remove('arrastando-ativo');
+      clearInterval(rolagem);
 
-      const ids = [...tabelaCorpo.querySelectorAll('tr[data-id]')]
-        .filter(r => r.dataset.data === dia).map(r => r.dataset.id);
-      const mudou = ids.some((id, i) => {
-        const it = lancamentos.find(l => l.id === id);
-        return !it || it.ordem !== i;
-      });
-      arrastando = false;
+      const nova = kAtual === null ? todas : outros.slice(0, kAtual).concat(grupo, outros.slice(kAtual));
+      const ids = nova.map(r => r.dataset.id);
+      const mudou = ids.some((id, i) => { const it = lancamentos.find(l => l.id === id); return !it || it.ordem !== i; });
       if (mudou) {
         const upd = {};
         ids.forEach((id, i) => {
@@ -1749,10 +1865,24 @@ nuvIniciar();
         ordenarLancamentos();
         vistoriasRef.update(upd).catch(() => alert('Não foi possível salvar a nova ordem. Verifique a conexão.'));
       }
-      atualizarTela();
-      pendenteRender = false;
+
+      // Soltar: o cartão desce até o lugar onde o grupo vai ficar
+      const topoGrupo = tabelaCorpo.getBoundingClientRect().top + base + (kAtual === null ? origTop.get(grupo[0]) - base : somaAte(kAtual));
+      interno.classList.remove('lift');
+      card.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s ease';
+      card.style.transform = `translate3d(${rect.left}px, ${topoGrupo}px, 0)`;
+      card.style.opacity = '0';
+      grupo.forEach(r => r.classList.remove('fantasma'));
+      setTimeout(() => {
+        card.remove();
+        document.body.classList.remove('arrastando-ativo');
+        arrastando = false;
+        pendenteRender = false;
+        atualizarTela();
+      }, 260);
     }
-    handle.addEventListener('pointermove', mover);
+
+    handle.addEventListener('pointermove', aoMover);
     handle.addEventListener('pointerup', terminar);
     handle.addEventListener('pointercancel', terminar);
   }
